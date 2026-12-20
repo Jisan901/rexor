@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
 import { api, formatBytes, formatDate, shortHash } from '../api';
 import type { DiskInfo, PublicFileEntry, ToastMessage } from '../types';
 
@@ -10,6 +18,32 @@ interface FileBrowserProps {
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
 }
 
+const FOLDER_MARKER_NAME = '.keep';
+const FOLDER_MARKER_MIME = 'application/x-rexor-folder';
+
+function normalizeDirPath(raw: string): string {
+  const cleaned = raw.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
+  if (!cleaned || cleaned === '/') return '/';
+  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+}
+
+function joinPath(dir: string, name: string): string {
+  const cleanName = name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleanName) return normalizeDirPath(dir);
+  const base = normalizeDirPath(dir);
+  return base === '/' ? `/${cleanName}` : `${base}/${cleanName}`;
+}
+
+function isFolderMarker(entry: PublicFileEntry): boolean {
+  return entry.mimeType === FOLDER_MARKER_MIME || entry.name === FOLDER_MARKER_NAME;
+}
+
+interface FolderItem {
+  name: string;
+  fullPath: string;
+  fileCount: number;
+}
+
 export function FileBrowser({
   disk,
   onBack,
@@ -18,12 +52,18 @@ export function FileBrowser({
   pushToast,
 }: FileBrowserProps) {
   const [files, setFiles] = useState<PublicFileEntry[]>([]);
+  const [currentPath, setCurrentPath] = useState('/');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [compacting, setCompacting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState('');
-  const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [showFolderModal, setShowFolderModal] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const loadFiles = useCallback(async () => {
@@ -43,6 +83,7 @@ export function FileBrowser({
   }, [disk.id, pushToast]);
 
   useEffect(() => {
+    setCurrentPath('/');
     void loadFiles();
   }, [loadFiles]);
 
@@ -62,7 +103,8 @@ export function FileBrowser({
     let ok = 0;
     for (const file of Array.from(fileList)) {
       try {
-        await api.uploadFile(disk.id, file);
+        const targetPath = joinPath(currentPath, file.name);
+        await api.uploadFile(disk.id, file, targetPath);
         ok++;
       } catch (err) {
         pushToast({
@@ -77,14 +119,58 @@ export function FileBrowser({
       pushToast({
         type: 'success',
         title: ok === 1 ? 'File encrypted & uploaded' : `${ok} files encrypted & uploaded`,
+        detail: currentPath === '/' ? undefined : `Saved to ${currentPath}`,
       });
       await Promise.all([loadFiles(), refreshDiskInfo()]);
     }
     if (inputRef.current) inputRef.current.value = '';
   }
 
+  async function handleCreateFolder(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = newFolderName
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..')
+      .join('/');
+
+    if (!cleaned) {
+      pushToast({ type: 'warning', title: 'Enter a valid folder name' });
+      return;
+    }
+
+    const folderPath = joinPath(currentPath, cleaned);
+    const markerPath = joinPath(folderPath, FOLDER_MARKER_NAME);
+
+    setCreatingFolder(true);
+    try {
+      const markerFile = new File([''], FOLDER_MARKER_NAME, {
+        type: FOLDER_MARKER_MIME,
+      });
+      await api.uploadFile(disk.id, markerFile, markerPath);
+      setNewFolderName('');
+      setShowFolderModal(false);
+      pushToast({
+        type: 'success',
+        title: `Created folder ${cleaned}`,
+        detail: folderPath,
+      });
+      await Promise.all([loadFiles(), refreshDiskInfo()]);
+      setCurrentPath(folderPath);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Failed to create folder',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCreatingFolder(false);
+    }
+  }
+
   async function handleDownload(entry: PublicFileEntry) {
-    setBusyFileId(entry.id);
+    setBusyId(entry.id);
     try {
       await api.downloadFile(disk.id, entry);
       pushToast({ type: 'success', title: `Downloaded ${entry.name}` });
@@ -95,13 +181,13 @@ export function FileBrowser({
         detail: err instanceof Error ? err.message : undefined,
       });
     } finally {
-      setBusyFileId(null);
+      setBusyId(null);
     }
   }
 
   async function handleDelete(entry: PublicFileEntry) {
     if (!window.confirm(`Delete "${entry.name}" from ${disk.name}?`)) return;
-    setBusyFileId(entry.id);
+    setBusyId(entry.id);
     try {
       await api.deleteFile(disk.id, entry.id);
       pushToast({ type: 'success', title: `Deleted ${entry.name}` });
@@ -113,7 +199,38 @@ export function FileBrowser({
         detail: err instanceof Error ? err.message : undefined,
       });
     } finally {
-      setBusyFileId(null);
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteFolder(folder: FolderItem) {
+    const prefix = `${folder.fullPath}/`;
+    const inside = files.filter((f) => {
+      const p = f.path.startsWith('/') ? f.path : `/${f.path}`;
+      return p.startsWith(prefix);
+    });
+    const realCount = inside.filter((f) => !isFolderMarker(f)).length;
+    const msg =
+      realCount > 0
+        ? `Delete folder "${folder.name}" and ${realCount} ${realCount === 1 ? 'file' : 'files'} inside it?`
+        : `Delete empty folder "${folder.name}"?`;
+    if (!window.confirm(msg)) return;
+
+    setBusyId(folder.fullPath);
+    try {
+      for (const entry of inside) {
+        await api.deleteFile(disk.id, entry.id);
+      }
+      pushToast({ type: 'success', title: `Deleted folder ${folder.name}` });
+      await Promise.all([loadFiles(), refreshDiskInfo()]);
+    } catch (err) {
+      pushToast({
+        type: 'error',
+        title: 'Failed to delete folder',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -145,28 +262,108 @@ export function FileBrowser({
   }
 
   const normalizedQuery = query.trim().toLowerCase();
-  const filtered = normalizedQuery
-    ? files.filter(
-        (f) =>
-          f.name.toLowerCase().includes(normalizedQuery) ||
-          f.path.toLowerCase().includes(normalizedQuery) ||
-          f.mimeType.toLowerCase().includes(normalizedQuery) ||
-          f.sha256.toLowerCase().includes(normalizedQuery),
-      )
-    : files;
 
-  const pct = disk.maxSizeBytes > 0
-    ? Math.min(100, (disk.usedBytes / disk.maxSizeBytes) * 100)
-    : 0;
+  // Compute immediate folders + files in currentPath (or flat search across disk)
+  const { visibleFolders, visibleFiles, totalRealFiles } = useMemo(() => {
+    const realFiles = files.filter((f) => !isFolderMarker(f));
+
+    if (normalizedQuery) {
+      return {
+        visibleFolders: [] as FolderItem[],
+        visibleFiles: realFiles.filter(
+          (f) =>
+            f.name.toLowerCase().includes(normalizedQuery) ||
+            f.path.toLowerCase().includes(normalizedQuery) ||
+            f.mimeType.toLowerCase().includes(normalizedQuery) ||
+            f.sha256.toLowerCase().includes(normalizedQuery),
+        ),
+        totalRealFiles: realFiles.length,
+      };
+    }
+
+    const prefix = currentPath === '/' ? '/' : `${currentPath}/`;
+    const folderMap = new Map<string, FolderItem>();
+    const directFiles: PublicFileEntry[] = [];
+
+    for (const entry of files) {
+      const entryPath = entry.path.startsWith('/') ? entry.path : `/${entry.path}`;
+      if (!entryPath.startsWith(prefix)) continue;
+
+      const rest = entryPath.slice(prefix.length);
+      if (!rest) continue;
+
+      const slashIdx = rest.indexOf('/');
+      if (slashIdx === -1) {
+        if (!isFolderMarker(entry)) {
+          directFiles.push(entry);
+        }
+      } else {
+        const folderName = rest.slice(0, slashIdx);
+        const fullPath = joinPath(currentPath, folderName);
+        const existing = folderMap.get(folderName) ?? {
+          name: folderName,
+          fullPath,
+          fileCount: 0,
+        };
+        if (!isFolderMarker(entry)) {
+          existing.fileCount += 1;
+        }
+        folderMap.set(folderName, existing);
+      }
+    }
+
+    const sortedFolders = Array.from(folderMap.values()).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    return {
+      visibleFolders: sortedFolders,
+      visibleFiles: directFiles,
+      totalRealFiles: realFiles.length,
+    };
+  }, [files, currentPath, normalizedQuery]);
+
+  const pathSegments = currentPath === '/' ? [] : currentPath.slice(1).split('/');
+  const pct =
+    disk.maxSizeBytes > 0 ? Math.min(100, (disk.usedBytes / disk.maxSizeBytes) * 100) : 0;
 
   return (
     <section>
-      <div className="breadcrumb">
+      <div className="breadcrumb" style={{ flexWrap: 'wrap' }}>
         <button type="button" className="breadcrumb-btn" onClick={onBack}>
           ← Disks
         </button>
         <span className="dim">/</span>
-        <span style={{ color: 'var(--text)' }}>{disk.name}</span>
+        {pathSegments.length === 0 ? (
+          <span style={{ color: 'var(--text)' }}>{disk.name}</span>
+        ) : (
+          <button
+            type="button"
+            className="breadcrumb-btn"
+            onClick={() => setCurrentPath('/')}
+          >
+            {disk.name}
+          </button>
+        )}
+        {pathSegments.map((seg, idx) => {
+          const segPath = `/${pathSegments.slice(0, idx + 1).join('/')}`;
+          const isLast = idx === pathSegments.length - 1;
+          return (
+            <span key={segPath} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span className="dim">/</span>
+              {isLast ? (
+                <span style={{ color: 'var(--text)' }}>{seg}</span>
+              ) : (
+                <button
+                  type="button"
+                  className="breadcrumb-btn"
+                  onClick={() => setCurrentPath(segPath)}
+                >
+                  {seg}
+                </button>
+              )}
+            </span>
+          );
+        })}
       </div>
 
       <div className="page-header">
@@ -180,8 +377,12 @@ export function FileBrowser({
           </div>
           <div style={{ marginTop: 10, maxWidth: 360 }}>
             <div className="disk-metrics">
-              <span>{formatBytes(disk.usedBytes)} / {formatBytes(disk.maxSizeBytes)}</span>
-              <span>{disk.fileCount} {disk.fileCount === 1 ? 'file' : 'files'}</span>
+              <span>
+                {formatBytes(disk.usedBytes)} / {formatBytes(disk.maxSizeBytes)}
+              </span>
+              <span>
+                {totalRealFiles} {totalRealFiles === 1 ? 'file' : 'files'}
+              </span>
             </div>
             <div className="progress-track">
               <div className="progress-fill" style={{ width: `${pct}%` }} />
@@ -190,6 +391,16 @@ export function FileBrowser({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setNewFolderName('');
+              setShowFolderModal(true);
+            }}
+          >
+            + New Folder
+          </button>
           <button type="button" className="btn" onClick={handleCompact} disabled={compacting}>
             {compacting ? 'Compacting…' : 'Compact'}
           </button>
@@ -229,9 +440,15 @@ export function FileBrowser({
           </svg>
         </div>
         <div className="dropzone-title">
-          {uploading ? 'Encrypting and uploading…' : 'Drop files here or click to upload'}
+          {uploading
+            ? 'Encrypting and uploading…'
+            : currentPath === '/'
+              ? 'Drop files here or click to upload'
+              : `Upload files into ${currentPath}`}
         </div>
-        <div className="dropzone-hint">Files are encrypted with AES-256-GCM before being written to the volume.</div>
+        <div className="dropzone-hint">
+          Files are encrypted with AES-256-GCM before being written to the volume.
+        </div>
       </div>
 
       <div className="toolbar">
@@ -248,9 +465,23 @@ export function FileBrowser({
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <button type="button" className="btn btn-sm" onClick={() => void loadFiles()} disabled={loading}>
-          Refresh
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {currentPath !== '/' && !normalizedQuery && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const parent = currentPath.split('/').slice(0, -1).join('/') || '/';
+                setCurrentPath(parent);
+              }}
+            >
+              ↑ Up
+            </button>
+          )}
+          <button type="button" className="btn btn-sm" onClick={() => void loadFiles()} disabled={loading}>
+            Refresh
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -258,15 +489,22 @@ export function FileBrowser({
           <div className="spinner" style={{ margin: '0 auto 10px' }} />
           <p style={{ margin: 0 }}>Loading encrypted index…</p>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : visibleFolders.length === 0 && visibleFiles.length === 0 ? (
         <div className="empty-state">
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
-            <polyline points="13 2 13 9 20 9" />
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
           </svg>
-          <h3>{normalizedQuery ? 'No matching files' : 'This disk is empty'}</h3>
+          <h3>
+            {normalizedQuery
+              ? 'No matching files'
+              : currentPath === '/'
+                ? 'This disk is empty'
+                : 'This folder is empty'}
+          </h3>
           <p style={{ marginBottom: 0 }}>
-            {normalizedQuery ? 'Try adjusting your search filter.' : 'Upload files above to encrypt and store them.'}
+            {normalizedQuery
+              ? 'Try adjusting your search filter.'
+              : 'Create a folder or upload files above to encrypt and store them.'}
           </p>
         </div>
       ) : (
@@ -284,8 +522,70 @@ export function FileBrowser({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((entry) => {
-                const busy = busyFileId === entry.id;
+              {visibleFolders.map((folder) => {
+                const busy = busyId === folder.fullPath;
+                return (
+                  <tr key={folder.fullPath}>
+                    <td>
+                      <button
+                        type="button"
+                        className="breadcrumb-btn"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 9,
+                          color: 'var(--text)',
+                          fontWeight: 550,
+                          fontSize: 13.5,
+                        }}
+                        onClick={() => setCurrentPath(folder.fullPath)}
+                      >
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="rgba(245, 158, 11, 0.18)" stroke="var(--amber)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                        </svg>
+                        <span>{folder.name}</span>
+                      </button>
+                      <div className="file-path" style={{ paddingLeft: 26 }}>
+                        {folder.fullPath}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="badge amber" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
+                        folder
+                      </span>
+                    </td>
+                    <td className="mono muted">
+                      {folder.fileCount} {folder.fileCount === 1 ? 'item' : 'items'}
+                    </td>
+                    <td className="mono dim">—</td>
+                    <td className="mono dim">—</td>
+                    <td className="dim">—</td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setCurrentPath(folder.fullPath)}
+                          disabled={busy}
+                        >
+                          Open
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => void handleDeleteFolder(folder)}
+                          disabled={busy}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {visibleFiles.map((entry) => {
+                const busy = busyId === entry.id;
                 return (
                   <tr key={entry.id}>
                     <td>
@@ -301,8 +601,12 @@ export function FileBrowser({
                     </td>
                     <td className="mono">{formatBytes(entry.size)}</td>
                     <td className="mono muted">{formatBytes(entry.encryptedSize)}</td>
-                    <td className="mono muted" title={entry.sha256}>{shortHash(entry.sha256, 12)}</td>
-                    <td className="muted" style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.createdAt)}</td>
+                    <td className="mono muted" title={entry.sha256}>
+                      {shortHash(entry.sha256, 12)}
+                    </td>
+                    <td className="muted" style={{ whiteSpace: 'nowrap' }}>
+                      {formatDate(entry.createdAt)}
+                    </td>
                     <td>
                       <div className="row-actions">
                         <button
@@ -328,6 +632,62 @@ export function FileBrowser({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {showFolderModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!creatingFolder) setShowFolderModal(false);
+          }}
+        >
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">New Folder</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-sm"
+                onClick={() => setShowFolderModal(false)}
+                aria-label="Close"
+                disabled={creatingFolder}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateFolder(e)}>
+              <div className="modal-body">
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="folder-name-input">
+                    Folder name inside <span className="mono">{currentPath}</span>
+                  </label>
+                  <input
+                    id="folder-name-input"
+                    className="input mono"
+                    type="text"
+                    placeholder="e.g. docs or photos/2026"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    autoFocus
+                    required
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setShowFolderModal(false)}
+                  disabled={creatingFolder}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={creatingFolder}>
+                  {creatingFolder ? 'Creating…' : 'Create Folder'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </section>
