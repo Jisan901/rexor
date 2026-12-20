@@ -76,11 +76,15 @@ export class DisksService implements OnModuleDestroy {
     const key = this.keyVault.get(diskId);
     if (!key) {
       throw new HttpException(
-        `Disk "${diskId}" is locked. Unlock it first via POST /api/disks/${diskId}/unlock`,
+        `Disk "${diskId}" is locked. Unlock it first via POST /api/disks/${diskId}/unlock or send X-Disk-Secret header`,
         HttpStatus.LOCKED,
       );
     }
     return key;
+  }
+
+  tryGetUnlockedKey(diskId: string): Buffer | undefined {
+    return this.keyVault.get(diskId);
   }
 
   isUnlocked(diskId: string): boolean {

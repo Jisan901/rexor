@@ -26,6 +26,7 @@ export interface RexorClientOptions {
   baseUrl: string;
   apiKey?: string;
   token?: string;
+  diskSecret?: string;
   timeoutMs?: number;
 }
 
@@ -114,19 +115,37 @@ export class RexorClient {
   private readonly baseUrl: string;
   private readonly apiKey?: string;
   private readonly token?: string;
+  private diskSecret?: string;
   private readonly timeoutMs: number;
 
   constructor(options: RexorClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
     this.token = options.token;
+    this.diskSecret = options.diskSecret;
     this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  public setSecret(secret: string | undefined): this {
+    this.diskSecret = secret || undefined;
+    return this;
+  }
+
+  public withSecret(secret: string | undefined): RexorClient {
+    return new RexorClient({
+      baseUrl: this.baseUrl,
+      apiKey: this.apiKey,
+      token: this.token,
+      diskSecret: secret || undefined,
+      timeoutMs: this.timeoutMs,
+    });
   }
 
   public withApiKey(apiKey: string): RexorClient {
     return new RexorClient({
       baseUrl: this.baseUrl,
       apiKey,
+      diskSecret: this.diskSecret,
       timeoutMs: this.timeoutMs,
     });
   }
@@ -135,6 +154,7 @@ export class RexorClient {
     return new RexorClient({
       baseUrl: this.baseUrl,
       token,
+      diskSecret: this.diskSecret,
       timeoutMs: this.timeoutMs,
     });
   }
@@ -244,6 +264,9 @@ export class RexorClient {
     }
     if (this.apiKey) {
       headers['X-API-Key'] = this.apiKey;
+    }
+    if (this.diskSecret) {
+      headers['X-Disk-Secret'] = this.diskSecret;
     }
     return headers;
   }

@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   Post,
   Query,
@@ -18,6 +19,7 @@ import {
   ApiBearerAuth,
   ApiBody,
   ApiConsumes,
+  ApiHeader,
   ApiOperation,
   ApiProperty,
   ApiPropertyOptional,
@@ -50,6 +52,11 @@ class UploadJsonDto {
 @ApiTags('Files')
 @ApiBearerAuth()
 @ApiSecurity('api-key')
+@ApiHeader({
+  name: 'X-Disk-Secret',
+  required: false,
+  description: 'Optional disk passphrase for stateless access when the disk is locked (key is zeroed immediately after the request).',
+})
 @UseGuards(AuthGuard)
 @Controller('api/disks/:diskId/files')
 export class FilesController {
@@ -57,9 +64,13 @@ export class FilesController {
 
   @Get()
   @RequirePermission('read')
-  @ApiOperation({ summary: 'List all files in an unlocked encrypted disk' })
-  list(@Req() req: AuthenticatedRequest, @Param('diskId') diskId: string) {
-    return this.filesService.listFiles(req.auth, diskId);
+  @ApiOperation({ summary: 'List all files in an unlocked encrypted disk (or pass X-Disk-Secret)' })
+  list(
+    @Req() req: AuthenticatedRequest,
+    @Param('diskId') diskId: string,
+    @Headers('x-disk-secret') diskSecret?: string,
+  ) {
+    return this.filesService.listFiles(req.auth, diskId, diskSecret);
   }
 
   @Post()
@@ -78,23 +89,34 @@ export class FilesController {
     @Param('diskId') diskId: string,
     @UploadedFile() file?: Express.Multer.File,
     @Body() body?: UploadJsonDto,
+    @Headers('x-disk-secret') diskSecret?: string,
   ) {
     if (file) {
       const targetPath = body?.path || `/${file.originalname}`;
-      return this.filesService.uploadFile(req.auth, diskId, {
-        path: targetPath,
-        data: file.buffer,
-        mimeType: body?.mimeType || file.mimetype,
-      });
+      return this.filesService.uploadFile(
+        req.auth,
+        diskId,
+        {
+          path: targetPath,
+          data: file.buffer,
+          mimeType: body?.mimeType || file.mimetype,
+        },
+        diskSecret,
+      );
     }
 
     if (body?.path && typeof body.contentBase64 === 'string') {
       const data = Buffer.from(body.contentBase64, 'base64');
-      return this.filesService.uploadFile(req.auth, diskId, {
-        path: body.path,
-        data,
-        mimeType: body.mimeType,
-      });
+      return this.filesService.uploadFile(
+        req.auth,
+        diskId,
+        {
+          path: body.path,
+          data,
+          mimeType: body.mimeType,
+        },
+        diskSecret,
+      );
     }
 
     throw new BadRequestException(
@@ -112,6 +134,7 @@ export class FilesController {
     @Param('diskId') diskId: string,
     @Query('path') filePath: string | undefined,
     @Query('id') fileId: string | undefined,
+    @Headers('x-disk-secret') diskSecret: string | undefined,
     @Res() res: Response,
   ) {
     const target = fileId || filePath || '';
@@ -119,6 +142,7 @@ export class FilesController {
       req.auth,
       diskId,
       target,
+      diskSecret,
     );
     const filename = (entry.name || 'download').replace(/"/g, '');
     res.setHeader('Content-Type', entry.mimeType || 'application/octet-stream');
@@ -137,9 +161,10 @@ export class FilesController {
     @Param('diskId') diskId: string,
     @Query('path') filePath: string | undefined,
     @Query('id') fileId: string | undefined,
+    @Headers('x-disk-secret') diskSecret?: string,
   ) {
     const target = fileId || filePath || '';
-    return this.filesService.statFile(req.auth, diskId, target);
+    return this.filesService.statFile(req.auth, diskId, target, diskSecret);
   }
 
   @Delete()
@@ -152,9 +177,10 @@ export class FilesController {
     @Param('diskId') diskId: string,
     @Query('path') filePath: string | undefined,
     @Query('id') fileId: string | undefined,
+    @Headers('x-disk-secret') diskSecret?: string,
   ) {
     const target = fileId || filePath || '';
-    return this.filesService.deleteFile(req.auth, diskId, target);
+    return this.filesService.deleteFile(req.auth, diskId, target, diskSecret);
   }
 
   @Get(':fileId/download')
@@ -164,12 +190,14 @@ export class FilesController {
     @Req() req: AuthenticatedRequest,
     @Param('diskId') diskId: string,
     @Param('fileId') fileId: string,
+    @Headers('x-disk-secret') diskSecret: string | undefined,
     @Res() res: Response,
   ) {
     const { entry, data } = await this.filesService.downloadFile(
       req.auth,
       diskId,
       fileId,
+      diskSecret,
     );
     const filename = (entry.name || 'download').replace(/"/g, '');
     res.setHeader('Content-Type', entry.mimeType || 'application/octet-stream');
@@ -185,8 +213,9 @@ export class FilesController {
     @Req() req: AuthenticatedRequest,
     @Param('diskId') diskId: string,
     @Param('fileId') fileId: string,
+    @Headers('x-disk-secret') diskSecret?: string,
   ) {
-    return this.filesService.statFile(req.auth, diskId, fileId);
+    return this.filesService.statFile(req.auth, diskId, fileId, diskSecret);
   }
 
   @Get(':fileId')
@@ -198,12 +227,14 @@ export class FilesController {
     @Param('diskId') diskId: string,
     @Param('fileId') fileId: string,
     @Query('download') download: string | undefined,
+    @Headers('x-disk-secret') diskSecret: string | undefined,
     @Res() res: Response,
   ) {
     const { entry, data } = await this.filesService.downloadFile(
       req.auth,
       diskId,
       fileId,
+      diskSecret,
     );
     const filename = (entry.name || 'download').replace(/"/g, '');
     const disposition =
@@ -221,7 +252,8 @@ export class FilesController {
     @Req() req: AuthenticatedRequest,
     @Param('diskId') diskId: string,
     @Param('fileId') fileId: string,
+    @Headers('x-disk-secret') diskSecret?: string,
   ) {
-    return this.filesService.deleteFile(req.auth, diskId, fileId);
+    return this.filesService.deleteFile(req.auth, diskId, fileId, diskSecret);
   }
 }
