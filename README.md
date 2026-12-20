@@ -40,6 +40,9 @@ Requires Node.js `>= 22.5.0` (or Bun).
 
 ```bash
 rexor init --user xyz9087 --password admin
+
+# Create additional isolated users (each user can only access their own disks)
+rexor create-user jisan 123456
 ```
 
 ### 2. Start the daemon

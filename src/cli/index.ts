@@ -136,6 +136,9 @@ ${c.bold}Commands:${c.reset}
   ${c.green}init${c.reset} --user <username> --password <pw> [--role admin|user]
       Initialize ~/.rexor/ and create or update a user account.
 
+  ${c.green}create-user${c.reset} <username> <password> [--role user|admin]
+      Create a new isolated user account (cannot access other users' disks).
+
   ${c.green}start daemon${c.reset} [-p|--port <port>] [--host <host>] [-f|--foreground]
       Start the Rexor API server and web dashboard (default port: 1122).
       Alias: ${c.dim}start demon${c.reset}
@@ -241,6 +244,62 @@ function handleInit(flags: Record<string, string | boolean>): void {
       console.log(`  DB:   ${dbPath}`);
       console.log('');
     }
+  } finally {
+    db.close();
+  }
+}
+
+function handleCreateUser(
+  username: string | undefined,
+  password: string | undefined,
+  flags: Record<string, string | boolean>,
+): void {
+  const roleInput = getStringFlag(flags, 'role') ?? 'user';
+  const cleanUsername = username?.trim();
+
+  if (!cleanUsername) {
+    throw new Error('Usage: rexor create-user <username> <password> [--role user|admin]');
+  }
+  if (!password || password.length < 4) {
+    throw new Error('Password must be at least 4 characters.');
+  }
+  if (roleInput !== 'admin' && roleInput !== 'user') {
+    throw new Error(`Invalid role "${roleInput}". Must be "admin" or "user".`);
+  }
+
+  ensureRexorDirs();
+  const dbPath = getDbPath();
+  const db = new RexorDatabase(dbPath);
+
+  try {
+    ensureCliSchema(db);
+    const existing = db.get<{ id: string }>(
+      'SELECT id FROM users WHERE username = ?',
+      [cleanUsername],
+    );
+    if (existing) {
+      throw new Error(
+        `User "${cleanUsername}" already exists (ID: ${existing.id}). Use "rexor init --user ${cleanUsername} --password <new>" to reset its password.`,
+      );
+    }
+
+    const id = generateId('usr');
+    const passwordHash = hashPassword(password);
+    const now = new Date().toISOString();
+    const role: UserRole = roleInput;
+
+    db.run(
+      `INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, cleanUsername, passwordHash, role, now, now],
+    );
+
+    console.log('');
+    console.log(`${c.green}${c.bold}Created user${c.reset} ${c.cyan}${cleanUsername}${c.reset}`);
+    console.log(`  ID:   ${id}`);
+    console.log(`  Role: ${role}`);
+    console.log(`  DB:   ${dbPath}`);
+    console.log('');
   } finally {
     db.close();
   }
@@ -481,6 +540,11 @@ async function main(): Promise<void> {
   switch (cmd) {
     case 'init': {
       handleInit(flags);
+      return;
+    }
+
+    case 'create-user': {
+      handleCreateUser(positionals[1], positionals[2], flags);
       return;
     }
 
