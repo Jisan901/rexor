@@ -156,4 +156,72 @@ export class FilesController {
     const target = fileId || filePath || '';
     return this.filesService.deleteFile(req.auth, diskId, target);
   }
+
+  @Get(':fileId/download')
+  @RequirePermission('read')
+  @ApiOperation({ summary: 'Decrypt and download a file by ID' })
+  async downloadById(
+    @Req() req: AuthenticatedRequest,
+    @Param('diskId') diskId: string,
+    @Param('fileId') fileId: string,
+    @Res() res: Response,
+  ) {
+    const { entry, data } = await this.filesService.downloadFile(
+      req.auth,
+      diskId,
+      fileId,
+    );
+    const filename = (entry.name || 'download').replace(/"/g, '');
+    res.setHeader('Content-Type', entry.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(data.length));
+    res.send(data);
+  }
+
+  @Get(':fileId/stat')
+  @RequirePermission('read')
+  @ApiOperation({ summary: 'Return metadata for a single file by ID' })
+  statById(
+    @Req() req: AuthenticatedRequest,
+    @Param('diskId') diskId: string,
+    @Param('fileId') fileId: string,
+  ) {
+    return this.filesService.statFile(req.auth, diskId, fileId);
+  }
+
+  @Get(':fileId')
+  @RequirePermission('read')
+  @ApiOperation({ summary: 'Decrypt and serve a file by ID (inline by default)' })
+  @ApiQuery({ name: 'download', required: false, description: 'Pass 1/true for attachment header' })
+  async getById(
+    @Req() req: AuthenticatedRequest,
+    @Param('diskId') diskId: string,
+    @Param('fileId') fileId: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { entry, data } = await this.filesService.downloadFile(
+      req.auth,
+      diskId,
+      fileId,
+    );
+    const filename = (entry.name || 'download').replace(/"/g, '');
+    const disposition =
+      download === '1' || download === 'true' ? 'attachment' : 'inline';
+    res.setHeader('Content-Type', entry.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(data.length));
+    res.send(data);
+  }
+
+  @Delete(':fileId')
+  @RequirePermission('delete')
+  @ApiOperation({ summary: 'Delete a file by ID' })
+  removeById(
+    @Req() req: AuthenticatedRequest,
+    @Param('diskId') diskId: string,
+    @Param('fileId') fileId: string,
+  ) {
+    return this.filesService.deleteFile(req.auth, diskId, fileId);
+  }
 }
