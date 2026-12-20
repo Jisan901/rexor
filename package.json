@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "description": "Lightweight encrypted filesystem over the internet with 2GB binary disks, worker-based CLI, NestJS API, Swagger docs, React dashboard, and RBAC client SDK.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jisan901/rexor.git"
+  },
+  "homepage": "https://github.com/Jisan901/rexor#readme",
+  "bugs": {
+    "url": "https://github.com/Jisan901/rexor/issues"
+  },
   "main": "./dist/sdk/index.js",
   "types": "./dist/sdk/index.d.ts",
   "bin": {

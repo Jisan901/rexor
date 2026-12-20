@@ -19,13 +19,13 @@ Each disk is a **2 GiB sparse ZIP-like binary container (`.rxr`)** where both fi
 From GitHub:
 
 ```bash
-npm i -g github:<your-org>/rexor
+npm i -g github:Jisan901/rexor
 ```
 
 Or locally from source:
 
 ```bash
-git clone https://github.com/<your-org>/rexor.git
+git clone https://github.com/Jisan901/rexor.git
 cd rexor
 npm install
 npm run build
@@ -61,7 +61,7 @@ rexor stop
 
 # Update global CLI (preserves ~/.rexor/ data & restarts daemon if running)
 rexor update
-rexor update --from github:<your-org>/rexor
+rexor update --from github:Jisan901/rexor
 
 # Uninstall global CLI
 rexor uninstall --keep-data   # preserve DB & encrypted .rxr disks

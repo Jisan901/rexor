@@ -5,7 +5,7 @@ interface LandingPageProps {
   isAuthenticated: boolean;
 }
 
-const CLI_SNIPPET = `npm i -g github:<your-org>/rexor
+const CLI_SNIPPET = `npm i -g github:Jisan901/rexor
 rexor init --user xyz9087 --password admin
 rexor start daemon -p 1122`;
 
@@ -179,7 +179,7 @@ export function LandingPage({ onOpenDashboard, isAuthenticated }: LandingPagePro
             </div>
             <pre className="terminal-body mono">
               <code>
-                <span className="t-dim">$</span> npm i -g github:&lt;your-org&gt;/rexor{'\n'}
+                <span className="t-dim">$</span> npm i -g github:Jisan901/rexor{'\n'}
                 <span className="t-dim">$</span> rexor init <span className="t-cyan">--user</span> xyz9087 <span className="t-cyan">--password</span> admin{'\n'}
                 <span className="t-dim">$</span> rexor start daemon <span className="t-cyan">-p</span> 1122{'\n'}
                 <span className="t-emerald">✓ Rexor daemon running → http://localhost:1122</span>
