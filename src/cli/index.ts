@@ -10,6 +10,7 @@ import { ensureRexorDirs, getDbPath, getRexorHome } from '../server/config';
 import { getDaemonStatus, startDaemon, stopDaemon } from './daemon';
 import {
   ensureCliSchema,
+  handleDecryptExtract,
   handleDiskCreate,
   handleDiskInfo,
   handleDiskList,
@@ -44,6 +45,9 @@ const VALUE_FLAGS = new Set([
   'secret',
   'size',
   'from',
+  'dec',
+  'out',
+  'o',
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -153,6 +157,9 @@ ${c.bold}Commands:${c.reset}
 
   ${c.green}disk verify${c.reset} <id-or-name> [--secret <secret>]
       Verify header, footer, and (optionally) encrypted index integrity.
+
+  ${c.green}--dec${c.reset} <file.rxr> --secret <secret> [-o|--out <dir>]
+      Offline decrypt & extract all files from a .rxr disk (no server required).
 
   ${c.green}update${c.reset} [--from <pkg-or-github-url>] [--dry-run]
       Update the global rexor CLI package (preserves ~/.rexor/ data).
@@ -385,6 +392,17 @@ async function main(): Promise<void> {
 
   if (getBoolFlag(flags, 'version', 'v')) {
     console.log(getVersion());
+    return;
+  }
+
+  const decFile = getStringFlag(flags, 'dec');
+  if (decFile) {
+    const secret = getStringFlag(flags, 'secret');
+    if (!secret) {
+      throw new Error('Missing required flag: --secret <secret>');
+    }
+    const outDir = getStringFlag(flags, 'out', 'o');
+    await handleDecryptExtract(decFile, secret, outDir);
     return;
   }
 

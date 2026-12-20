@@ -345,3 +345,71 @@ export async function handleDiskVerify(idOrName: string, secret?: string): Promi
   }
 }
 
+
+export async function handleDecryptExtract(
+  rxrPath: string,
+  secret: string,
+  outDirArg?: string,
+): Promise<void> {
+  const resolvedRxr = path.resolve(rxrPath);
+  if (!fs.existsSync(resolvedRxr)) {
+    throw new Error(`File not found: ${resolvedRxr}`);
+  }
+  if (!fs.statSync(resolvedRxr).isFile()) {
+    throw new Error(`Path is not a file: ${resolvedRxr}`);
+  }
+
+  const baseName = path.basename(resolvedRxr, path.extname(resolvedRxr)) || 'extracted';
+  const outDir = path.resolve(outDirArg || path.join(process.cwd(), baseName));
+
+  const pool = new WorkerPool(1);
+  let key: Buffer | undefined;
+  try {
+    const unlocked = await pool.unlockDisk(resolvedRxr, secret);
+    key = Buffer.from(unlocked.key);
+
+    const files = await pool.listFiles(resolvedRxr, key);
+    fs.mkdirSync(outDir, { recursive: true });
+
+    console.log('');
+    console.log(
+      `Extracting ${files.length} file${files.length === 1 ? '' : 's'} from ${resolvedRxr}`,
+    );
+    console.log(`  Output: ${outDir}`);
+    console.log('');
+
+    let totalBytes = 0;
+    let extractedCount = 0;
+    for (const entry of files) {
+      // Prevent path traversal from crafted archive paths
+      const relPath = entry.path.replace(/^[/\\]+/, '');
+      const targetPath = path.resolve(outDir, relPath);
+      if (targetPath !== outDir && !targetPath.startsWith(outDir + path.sep)) {
+        throw new Error(`Unsafe archive path rejected: ${entry.path}`);
+      }
+
+      const fileResult = await pool.getFile(resolvedRxr, key, entry.id);
+      if (!fileResult) {
+        console.log(`  ! Skipped missing entry: ${entry.path}`);
+        continue;
+      }
+
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.writeFileSync(targetPath, fileResult.data);
+      totalBytes += fileResult.data.length;
+      extractedCount += 1;
+      console.log(`  ✓ ${relPath} (${formatBytes(fileResult.data.length)})`);
+    }
+
+    console.log('');
+    console.log(
+      `Done: extracted ${extractedCount} file${extractedCount === 1 ? '' : 's'} (${formatBytes(totalBytes)}) to ${outDir}`,
+    );
+    console.log('');
+  } finally {
+    if (key) {
+      key.fill(0);
+    }
+    await pool.shutdown();
+  }
+}

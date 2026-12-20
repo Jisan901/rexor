@@ -72,6 +72,10 @@ rexor disk create vault-1 --secret "my-strong-passphrase" --size 2G
 rexor disk list
 rexor disk info vault-1
 rexor disk verify vault-1 --secret "my-strong-passphrase"
+
+# Offline decrypt & extract a .rxr file (no server or SQLite required)
+rexor --dec some.rxr --secret "my-strong-passphrase"
+rexor --dec some.rxr --secret "my-strong-passphrase" --out ./extracted
 ```
 
 ## Client SDK
