@@ -1,0 +1,73 @@
+{
+  "name": "rexor",
+  "version": "1.0.0",
+  "description": "Lightweight encrypted filesystem over the internet with 2GB binary disks, worker-based CLI, NestJS API, Swagger docs, React dashboard, and RBAC client SDK.",
+  "license": "MIT",
+  "main": "./dist/sdk/index.js",
+  "types": "./dist/sdk/index.d.ts",
+  "bin": {
+    "rexor": "./dist/cli/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/index.d.ts",
+      "default": "./dist/sdk/index.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk/index.d.ts",
+      "default": "./dist/sdk/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "tsc -p tsconfig.json && chmod +x dist/cli/index.js",
+    "build:web": "vite build --config web/vite.config.ts",
+    "clean": "rm -rf dist",
+    "start": "node dist/cli/index.js start daemon --foreground",
+    "dev:web": "vite --config web/vite.config.ts",
+    "test:smoke": "node dist/cli/index.js --help"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.1",
+    "@nestjs/core": "^11.0.1",
+    "@nestjs/platform-express": "^11.0.1",
+    "@nestjs/swagger": "^11.0.3",
+    "express": "^5.1.0",
+    "multer": "^2.0.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/multer": "^1.4.12",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  },
+  "keywords": [
+    "encrypted-filesystem",
+    "zero-knowledge",
+    "aes-256-gcm",
+    "nestjs",
+    "sqlite",
+    "cli",
+    "rbac",
+    "sdk",
+    "swagger"
+  ]
+}
+
