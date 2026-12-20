@@ -266,18 +266,56 @@ function getDefaultUpdateSource(): string {
   return 'rexor@latest';
 }
 
+function getLinkedRepoRoot(): string | null {
+  try {
+    const pkgRoot = path.resolve(__dirname, '..', '..');
+    const globalRootRes = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
+    if (globalRootRes.status !== 0) {
+      return null;
+    }
+    const globalPkgPath = path.join(globalRootRes.stdout.trim(), 'rexor');
+    if (fs.existsSync(globalPkgPath) && fs.lstatSync(globalPkgPath).isSymbolicLink()) {
+      const target = fs.realpathSync(globalPkgPath);
+      if (fs.existsSync(path.join(target, '.git'))) {
+        return target;
+      }
+      return pkgRoot;
+    }
+  } catch {
+    // Ignore inspection errors
+  }
+  return null;
+}
+
+function isGlobalRexorSymlink(): boolean {
+  try {
+    const globalRootRes = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
+    if (globalRootRes.status !== 0) {
+      return false;
+    }
+    const globalPkgPath = path.join(globalRootRes.stdout.trim(), 'rexor');
+    return fs.existsSync(globalPkgPath) && fs.lstatSync(globalPkgPath).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 async function handleUpdate(flags: Record<string, string | boolean>): Promise<void> {
-  const source = getStringFlag(flags, 'from') ?? getDefaultUpdateSource();
+  const fromFlag = getStringFlag(flags, 'from');
+  const source = fromFlag ?? getDefaultUpdateSource();
   const dryRun = getBoolFlag(flags, 'dry-run');
   const status = getDaemonStatus();
   const wasRunning = status.running;
   const prevPort = status.port ?? 1122;
   const prevHost = status.host ?? '0.0.0.0';
+  const linkedRepo = !fromFlag ? getLinkedRepoRoot() : null;
+  const isSymlink = isGlobalRexorSymlink();
 
   console.log('');
   console.log(`${c.bold}Rexor Update${c.reset} ${dryRun ? `${c.yellow}(dry-run)${c.reset}` : ''}`);
   console.log(`  Current: v${getVersion()}`);
-  console.log(`  Source:  ${source}`);
+  console.log(`  Mode:    ${linkedRepo ? `linked repo (${linkedRepo})` : 'global npm package'}`);
+  console.log(`  Source:  ${linkedRepo ? 'git pull --ff-only && npm run build' : source}`);
   console.log(`  Data:    preserved (${getRexorHome()})`);
   console.log('');
 
@@ -291,7 +329,14 @@ async function handleUpdate(flags: Record<string, string | boolean>): Promise<vo
   }
 
   if (dryRun) {
-    console.log(`  ${c.dim}[dry-run]${c.reset} Would run: npm install -g ${source}`);
+    if (linkedRepo) {
+      console.log(`  ${c.dim}[dry-run]${c.reset} Would run: git pull --ff-only && npm run build (in ${linkedRepo})`);
+    } else {
+      if (isSymlink) {
+        console.log(`  ${c.dim}[dry-run]${c.reset} Would run: npm unlink -g rexor (removing existing symlink)`);
+      }
+      console.log(`  ${c.dim}[dry-run]${c.reset} Would run: npm install -g ${source}`);
+    }
     if (wasRunning) {
       console.log(`  ${c.dim}[dry-run]${c.reset} Would restart daemon on ${prevHost}:${prevPort}`);
     }
@@ -301,11 +346,33 @@ async function handleUpdate(flags: Record<string, string | boolean>): Promise<vo
     return;
   }
 
-  const res = spawnSync('npm', ['install', '-g', source], { stdio: 'inherit' });
-  if (res.status !== 0) {
-    throw new Error(`Update failed (npm exited with code ${res.status ?? 1}).`);
+  if (linkedRepo) {
+    const pullRes = spawnSync('git', ['pull', '--ff-only'], {
+      cwd: linkedRepo,
+      stdio: 'inherit',
+    });
+    if (pullRes.status !== 0) {
+      throw new Error(`git pull failed (exit code ${pullRes.status ?? 1}).`);
+    }
+    const buildRes = spawnSync('npm', ['run', 'build'], {
+      cwd: linkedRepo,
+      stdio: 'inherit',
+    });
+    if (buildRes.status !== 0) {
+      throw new Error(`npm run build failed (exit code ${buildRes.status ?? 1}).`);
+    }
+    console.log(`  ${c.green}✓${c.reset} Updated and rebuilt linked repo at ${linkedRepo}`);
+  } else {
+    if (isSymlink) {
+      // npm install -g throws ENOTDIR when overwriting an npm-link symlink
+      spawnSync('npm', ['unlink', '-g', 'rexor'], { stdio: 'inherit' });
+    }
+    const res = spawnSync('npm', ['install', '-g', source], { stdio: 'inherit' });
+    if (res.status !== 0) {
+      throw new Error(`Update failed (npm exited with code ${res.status ?? 1}).`);
+    }
+    console.log(`  ${c.green}✓${c.reset} Updated global rexor package from ${source}`);
   }
-  console.log(`  ${c.green}✓${c.reset} Updated global rexor package from ${source}`);
 
   if (wasRunning) {
     await startDaemon(prevPort, prevHost, false);
